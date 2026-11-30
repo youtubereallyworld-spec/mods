@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "fastbuild",
+  "version": "${version}",
+  "name": "FastBuild",
+  "description": "Записывает твою постройку и быстро строит её заново.",
+  "environment": "client",
+  "entrypoints": { "client": ["com.example.fastbuild.FastBuildClient"] },
+  "depends": {
+    "fabricloader": ">=0.18.0",
+    "minecraft": "~1.21.11",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}
