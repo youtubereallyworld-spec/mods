@@ -25,11 +25,11 @@ jobs:
           gradle-version: current
 
       - name: Build mod
-        working-directory: automine-fabric-1.21.11/fastbuild
+        working-directory: automine-fabric-1.21.11/automine
         run: gradle build
 
       - name: Upload JAR
         uses: actions/upload-artifact@v4
         with:
           name: fastbuild-jar
-          path: automine-fabric-1.21.11/fastbuild/build/libs/*.jar
+          path: automine-fabric-1.21.11/automine/build/libs/*.jar
