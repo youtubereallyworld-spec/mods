@@ -1,3 +1,35 @@
+package com.example.automine;
+
+import net.minecraft.block.Block;
+import net.minecraft.block.Blocks;
+import net.minecraft.block.BlockState;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.network.ClientPlayerEntity;
+import net.minecraft.client.world.ClientWorld;
+import net.minecraft.entity.player.PlayerInventory;
+import net.minecraft.fluid.FluidState;
+import net.minecraft.item.ItemStack;
+import net.minecraft.registry.Registries;
+import net.minecraft.registry.tag.FluidTags;
+import net.minecraft.util.Hand;
+import net.minecraft.util.Identifier;
+import net.minecraft.util.hit.BlockHitResult;
+import net.minecraft.util.hit.HitResult;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Direction;
+import net.minecraft.util.math.MathHelper;
+import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.RaycastContext;
+
+import java.util.HashSet;
+import java.util.Set;
+
+/**
+ * Логика автокопания:
+ * 1) ищет ближайший выбранный блок в радиусе;
+ * 2) если он в досягаемости, поворачивается к нему и копает (мешающие блоки на пути тоже);
+ * 3) если далеко, прокладывает тоннель 1x2 в его сторону;
+ * 4) если целей нет, копает тоннель вперёд (если включено в меню).
  * Безопасность: стоп при лаве/воде впереди, обрыве, уроне, низком здоровье, полном инвентаре.
  */
 public class Miner {
@@ -62,99 +94,3 @@ public class Miner {
 	}
 
 	public static void tick(MinecraftClient mc) {
-		if (!active) return;
-		ClientPlayerEntity p = mc.player;
-		ClientWorld w = mc.world;
-		if (p == null || w == null || mc.interactionManager == null) { active = false; return; }
-		if (mc.currentScreen != null) { mc.options.forwardKey.setPressed(false); return; } // пауза, пока открыто меню/чат
-
-		if (p.getHealth() < MIN_HEALTH) { stop("мало здоровья"); return; }
-		if (p.getHealth() < lastHealth - 1.5f) { stop("получен урон"); return; }
-		lastHealth = p.getHealth();
-		if (inventoryFull(p)) { stop("инвентарь полон"); return; }
-
-		BlockPos feet = p.getBlockPos();
-		if (!feet.equals(lastFeet)) { if (target == null) tunneled++; lastFeet = feet; }
-
-		// цель всё ещё на месте?
-		if (target != null && !targets.contains(w.getBlockState(target).getBlock())) {
-			if (w.getBlockState(target).isAir()) mined++;
-			target = null; breaking = null;
-		}
-
-		if (target == null && --scanCooldown <= 0) {
-			scanCooldown = 10;
-			target = findTarget(p, w);
-			targetTicks = 0;
-		}
-
-		if (target != null) {
-			if (++targetTicks > 600) { // слишком долго возимся — пропускаем
-				blacklist.add(target); target = null; release(mc); return;
-			}
-			Vec3d eye = p.getEyePos();
-			Vec3d c = Vec3d.ofCenter(target);
-			if (eye.distanceTo(c) <= REACH) {
-				mineToward(mc, p, w, target, true);
-			} else {
-				double dx = c.x - p.getX(), dz = c.z - p.getZ();
-				if (Math.abs(dx) < 1.0 && Math.abs(dz) < 1.0) { // выше или ниже досягаемости
-					blacklist.add(target); target = null; release(mc); return;
-				}
-				tunnelDir = Math.abs(dx) >= Math.abs(dz)
-					? (dx > 0 ? Direction.EAST : Direction.WEST)
-					: (dz > 0 ? Direction.SOUTH : Direction.NORTH);
-				advance(mc, p, w, tunnelDir);
-			}
-			return;
-		}
-
-		// целей нет
-		if (!MinerConfig.tunnel) { stop("целей не найдено"); return; }
-		if (tunneled >= MinerConfig.tunnelLength) { stop("тоннель закончен"); return; }
-		advance(mc, p, w, tunnelDir);
-	}
-
-	private static BlockPos findTarget(ClientPlayerEntity p, ClientWorld w) {
-		BlockPos c = p.getBlockPos();
-		int r = MinerConfig.radius;
-		Vec3d eye = p.getEyePos();
-		double best = Double.MAX_VALUE;
-		BlockPos bestPos = null;
-		BlockPos.Mutable m = new BlockPos.Mutable();
-		for (int dx = -r; dx <= r; dx++) {
-			for (int dy = -r; dy <= r; dy++) {
-				for (int dz = -r; dz <= r; dz++) {
-					m.set(c.getX() + dx, c.getY() + dy, c.getZ() + dz);
-					if (!targets.contains(w.getBlockState(m).getBlock())) continue;
-					if (blacklist.contains(m)) continue;
-					double d = eye.squaredDistanceTo(Vec3d.ofCenter(m));
-					if (d < best) { best = d; bestPos = m.toImmutable(); }
-				}
-			}
-		}
-		return bestPos;
-	}
-
-	/** Прокладывает тоннель 1x2 на один шаг вперёд и идёт по нему. */
-	private static void advance(MinecraftClient mc, ClientPlayerEntity p, ClientWorld w, Direction dir) {
-		BlockPos feet = p.getBlockPos();
-		BlockPos f = feet.offset(dir), h = f.up();
-
-		if (fluidNear(w, f, false) || fluidNear(w, h, false) || fluidNear(w, f.down(), false)) {
-			stop("впереди вода или лава"); return;
-		}
-		for (BlockPos c : new BlockPos[]{f, h}) {
-			if (solid(w, c)) { mineToward(mc, p, w, c, false); return; }
-		}
-		boolean floor = false;
-		for (int k = 1; k <= 2; k++) if (solid(w, f.down(k))) { floor = true; break; }
-		if (!floor) { stop("впереди обрыв"); return; }
-
-		float yaw = switch (dir) {
-			case SOUTH -> 0f;
-			case WEST -> 90f;
-			case NORTH -> 180f;
-			case EAST -> -90f;
-			default -> p.getYaw();
-		};
