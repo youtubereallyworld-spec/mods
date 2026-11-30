@@ -1,35 +1,3 @@
-package com.example.automine;
-
-import net.minecraft.block.Block;
-import net.minecraft.block.Blocks;
-import net.minecraft.block.BlockState;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.network.ClientPlayerEntity;
-import net.minecraft.client.world.ClientWorld;
-import net.minecraft.entity.player.PlayerInventory;
-import net.minecraft.fluid.FluidState;
-import net.minecraft.item.ItemStack;
-import net.minecraft.registry.Registries;
-import net.minecraft.registry.tag.FluidTags;
-import net.minecraft.util.Hand;
-import net.minecraft.util.Identifier;
-import net.minecraft.util.hit.BlockHitResult;
-import net.minecraft.util.hit.HitResult;
-import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.Direction;
-import net.minecraft.util.math.MathHelper;
-import net.minecraft.util.math.Vec3d;
-import net.minecraft.world.RaycastContext;
-
-import java.util.HashSet;
-import java.util.Set;
-
-/**
- * Логика автокопания:
- * 1) ищет ближайший выбранный блок в радиусе;
- * 2) если он в досягаемости, поворачивается к нему и копает (мешающие блоки на пути тоже);
- * 3) если далеко, прокладывает тоннель 1x2 в его сторону;
- * 4) если целей нет, копает тоннель вперёд (если включено в меню).
  * Безопасность: стоп при лаве/воде впереди, обрыве, уроне, низком здоровье, полном инвентаре.
  */
 public class Miner {
@@ -183,98 +151,10 @@ public class Miner {
 		for (int k = 1; k <= 2; k++) if (solid(w, f.down(k))) { floor = true; break; }
 		if (!floor) { stop("впереди обрыв"); return; }
 
-		boolean aimed = rotate(p, dir.asRotation(), 10f);
-		mc.options.forwardKey.setPressed(aimed);
-	}
-
-	private static void mineToward(MinecraftClient mc, ClientPlayerEntity p, ClientWorld w, BlockPos pos, boolean forTarget) {
-		mc.options.forwardKey.setPressed(false);
-		Vec3d eye = p.getEyePos();
-		Vec3d c = Vec3d.ofCenter(pos);
-		BlockHitResult hit = w.raycast(new RaycastContext(eye, c,
-			RaycastContext.ShapeType.COLLIDER, RaycastContext.FluidHandling.NONE, p));
-		boolean hitBlock = hit.getType() == HitResult.Type.BLOCK;
-		BlockPos bp = hitBlock ? hit.getBlockPos() : pos;
-		Direction side = hitBlock ? hit.getSide() : Direction.UP;
-		Vec3d aim = hitBlock ? hit.getPos() : c;
-
-		BlockState st = w.getBlockState(bp);
-		if (!canBreak(w, bp, targets.contains(st.getBlock()))) {
-			if (forTarget && target != null) { blacklist.add(target); target = null; release(mc); }
-			else stop("нельзя копать дальше (" + st.getBlock().getName().getString() + ")");
-			return;
-		}
-		if (!aimAt(p, eye, aim)) return;       // ещё поворачиваемся
-		if (!selectTool(p, st)) return;        // сам остановит, если нет инструмента
-
-		if (breaking != null && !breaking.equals(bp)) mc.interactionManager.cancelBlockBreaking();
-		breaking = bp;
-		mc.interactionManager.updateBlockBreakingProgress(bp, side);
-		p.swingHand(Hand.MAIN_HAND);
-	}
-
-	private static boolean canBreak(ClientWorld w, BlockPos bp, boolean isTargetBlock) {
-		BlockState s = w.getBlockState(bp);
-		if (s.getHardness(w, bp) < 0) return false;                 // бедрок и т.п.
-		if (s.hasBlockEntity() && !isTargetBlock) return false;     // сундуки, спаунеры и т.п. не ломаем
-		return !fluidNear(w, bp, isTargetBlock);                    // у цели опасна только лава, у остальных любая жидкость
-	}
-
-	private static boolean solid(ClientWorld w, BlockPos c) {
-		return !w.getBlockState(c).getCollisionShape(w, c).isEmpty();
-	}
-
-	private static boolean fluidNear(ClientWorld w, BlockPos pos, boolean lavaOnly) {
-		if (badFluid(w.getFluidState(pos), lavaOnly)) return true;
-		for (Direction d : Direction.values()) {
-			if (badFluid(w.getFluidState(pos.offset(d)), lavaOnly)) return true;
-		}
-		return false;
-	}
-
-	private static boolean badFluid(FluidState fs, boolean lavaOnly) {
-		return !fs.isEmpty() && (!lavaOnly || fs.isIn(FluidTags.LAVA));
-	}
-
-	private static boolean inventoryFull(ClientPlayerEntity p) {
-		PlayerInventory inv = p.getInventory();
-		for (int i = 0; i < 36; i++) if (inv.getStack(i).isEmpty()) return false;
-		return true;
-	}
-
-	/** Выбирает в хотбаре самый быстрый инструмент для блока (почти сломанные не берём). */
-	private static boolean selectTool(ClientPlayerEntity p, BlockState st) {
-		PlayerInventory inv = p.getInventory();
-		int best = -1;
-		float bestSpeed = 1.0f;
-		for (int i = 0; i < 9; i++) {
-			ItemStack s = inv.getStack(i);
-			if (s.isEmpty()) continue;
-			if (s.isDamageable() && s.getMaxDamage() - s.getDamage() <= 3) continue;
-			float sp = s.getMiningSpeedMultiplier(st);
-			if (sp > bestSpeed) { bestSpeed = sp; best = i; }
-		}
-		if (best >= 0) {
-			if (inv.getSelectedSlot() != best) inv.setSelectedSlot(best);
-			return true;
-		}
-		if (st.isToolRequired()) { stop("нет подходящего инструмента в хотбаре (или он почти сломан)"); return false; }
-		return true;
-	}
-
-	private static boolean aimAt(ClientPlayerEntity p, Vec3d eye, Vec3d point) {
-		double dx = point.x - eye.x, dy = point.y - eye.y, dz = point.z - eye.z;
-		float yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
-		float pitch = (float) -Math.toDegrees(Math.atan2(dy, Math.sqrt(dx * dx + dz * dz)));
-		return rotate(p, yaw, pitch);
-	}
-
-	/** Плавный поворот камеры. Возвращает true, если уже смотрим куда надо. */
-	private static boolean rotate(ClientPlayerEntity p, float yaw, float pitch) {
-		float dy = MathHelper.wrapDegrees(yaw - p.getYaw());
-		float dp = pitch - p.getPitch();
-		p.setYaw(p.getYaw() + MathHelper.clamp(dy, -MAX_TURN, MAX_TURN));
-		p.setPitch(MathHelper.clamp(p.getPitch() + MathHelper.clamp(dp, -MAX_TURN, MAX_TURN), -90f, 90f));
-		return Math.abs(dy) < 4f && Math.abs(dp) < 4f;
-	}
-}
+		float yaw = switch (dir) {
+			case SOUTH -> 0f;
+			case WEST -> 90f;
+			case NORTH -> 180f;
+			case EAST -> -90f;
+			default -> p.getYaw();
+		};
